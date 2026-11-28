@@ -319,6 +319,16 @@
         <input type="text" id="newAccLabel" placeholder="e.g. Work Gemini Account">
       </div>
       <div class="field">
+        <label for="newAccOrigin">Account Origin (optional)</label>
+        <select id="newAccOrigin" style="width:100%;padding:8px 10px;font-size:13px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
+          <option value="">Auto-detect from cookie.json / config.json</option>
+          <option value="https://vertexaisearch.cloud.google.com">Gemini Enterprise (vertexaisearch.cloud.google.com)</option>
+          <option value="https://gemini.google.com">Gemini Consumer (gemini.google.com)</option>
+          <option value="https://business.gemini.google">Gemini Business (business.gemini.google)</option>
+        </select>
+        <div class="hint">Select Gemini Enterprise if pasting cookies from vertexaisearch.cloud.google.com without a base_url field.</div>
+      </div>
+      <div class="field">
         <label for="newAccCookie">Cookies (optional — paste cookie.json or raw Cookie header)</label>
         <div class="file-row">
           <input type="file" id="newAccFile" accept=".json,.txt">
@@ -338,6 +348,15 @@
   <div id="cookieModal" class="modal-backdrop">
     <div class="modal">
       <h2>Update Cookies — <span id="cookieModalAccName"></span></h2>
+      <div class="field">
+        <label for="updateCookieOrigin">Account Origin (optional)</label>
+        <select id="updateCookieOrigin" style="width:100%;padding:8px 10px;font-size:13px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
+          <option value="">Auto-detect from cookie.json / keep existing</option>
+          <option value="https://vertexaisearch.cloud.google.com">Gemini Enterprise (vertexaisearch.cloud.google.com)</option>
+          <option value="https://gemini.google.com">Gemini Consumer (gemini.google.com)</option>
+          <option value="https://business.gemini.google">Gemini Business (business.gemini.google)</option>
+        </select>
+      </div>
       <div class="field">
         <label for="updateCookieInput">Paste cookie.json or raw Cookie header string</label>
         <div class="file-row">
@@ -578,6 +597,7 @@
     document.getElementById("addAccountBtn").addEventListener("click", () => {
       newAccId.value = "";
       document.getElementById("newAccLabel").value = "";
+      document.getElementById("newAccOrigin").value = "";
       document.getElementById("newAccCookie").value = "";
       document.getElementById("newAccFile").value = "";
       document.getElementById("addModalError").style.display = "none";
@@ -602,12 +622,13 @@
       errEl.style.display = "none";
       const id = newAccId.value.trim().toLowerCase();
       const label = document.getElementById("newAccLabel").value.trim();
+      const base_url = document.getElementById("newAccOrigin").value.trim();
       const raw = document.getElementById("newAccCookie").value.trim();
       try {
         await apiFetch("/api/accounts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id, label, raw })
+          body: JSON.stringify({ id, label, base_url, raw })
         });
         addModal.classList.remove("show");
         showToast(`Created account "${id}"`);
@@ -624,12 +645,13 @@
     document.getElementById("confirmCookieBtn").addEventListener("click", async () => {
       const errEl = document.getElementById("cookieModalError");
       errEl.style.display = "none";
+      const base_url = document.getElementById("updateCookieOrigin").value.trim();
       const raw = document.getElementById("updateCookieInput").value.trim();
       try {
         await apiFetch(`/api/accounts/${encodeURIComponent(activeCookieAccId)}/cookies`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ raw })
+          body: JSON.stringify({ base_url, raw })
         });
         cookieModal.classList.remove("show");
         showToast(`Updated cookies for "${activeCookieAccId}"`);
