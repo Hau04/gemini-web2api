@@ -432,6 +432,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (xsrfToken) {
     exportObj.xsrf_token = xsrfToken;
   }
+  if (url && (isGeminiWeb || isEnterprise)) {
+    try {
+      exportObj.base_url = new URL(url).origin;
+    } catch (e) {}
+    const cm = url.match(/[?&]csesidx=(\d+)/);
+    if (cm) {
+      exportObj.csesidx = cm[1];
+    }
+  }
 
   currentJson = JSON.stringify(exportObj, null, 2);
   currentTxt = cookieString;

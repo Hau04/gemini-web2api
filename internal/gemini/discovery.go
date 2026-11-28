@@ -41,7 +41,7 @@ func (c *Client) DiscoveredModels() []DiscoveredModel {
 // EnsureModelsDiscovered performs dynamic model discovery if cookies are configured.
 // It is thread-safe and retries on failure after a 60-second cooldown.
 func (c *Client) EnsureModelsDiscovered() {
-	if c.Cookies == nil || c.BardUnsupported() {
+	if c.Cookies == nil || c.UsesDiscoveryEngine() {
 		return
 	}
 	info, err := c.Cookies.Load()

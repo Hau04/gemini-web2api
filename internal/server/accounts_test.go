@@ -232,3 +232,32 @@ func TestAccountUIServed(t *testing.T) {
 		t.Fatalf("UI HTML missing expected title")
 	}
 }
+
+func TestEnterpriseAccountOriginRouting(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := config.Default()
+	cfg.LogRequests = false
+	cfg.CookieFile = filepath.Join(tmpDir, "cookie.json")
+	cfg.AccountsDir = filepath.Join(tmpDir, "accounts")
+	cfg.DiscoveryEngineEndpoint = "https://discoveryengine.clients6.google.com/v1alpha/locations/global/widgetStreamAssist?key=test"
+	app := New(cfg, "test-ent")
+	h := app.Handler()
+
+	body := `{"id":"acc2","label":"Second Enterprise","base_url":"https://vertexaisearch.cloud.google.com","raw":"SAPISID=ent_sap; __Secure-1PSID=ent_psid"}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/accounts", strings.NewReader(body)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	acc2, _, ok := app.Accounts.Resolve("acc2")
+	if !ok {
+		t.Fatalf("acc2 not resolved")
+	}
+	if !acc2.Gem.UsesDiscoveryEngine() {
+		t.Fatalf("expected acc2 to use Discovery Engine when base_url is vertexaisearch.cloud.google.com")
+	}
+	if !acc2.directModeUsableQuiet() {
+		t.Fatalf("expected acc2 directModeUsable to be true with DiscoveryEngineEndpoint configured")
+	}
+}

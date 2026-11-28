@@ -78,23 +78,39 @@ func (a *App) cookieFilePath() string {
 // cookiesReady reports whether usable Gemini session cookies are available for
 // the direct cookie mode (either SAPISID or __Secure-1PSID present).
 func (a *App) cookiesReady() bool {
+	return a.checkCookiesReady(true)
+}
+
+func (a *App) cookiesReadyQuiet() bool {
+	return a.checkCookiesReady(false)
+}
+
+func (a *App) checkCookiesReady(verbose bool) bool {
 	if a.Gem == nil || a.Gem.Cookies == nil {
-		a.Logf("cookiesReady: false — Gem or Cookies is nil")
+		if verbose {
+			a.Logf("cookiesReady: false — Gem or Cookies is nil")
+		}
 		return false
 	}
 	info, err := a.Gem.Cookies.Load()
 	if err != nil {
-		a.Logf("cookiesReady: false — cookie load error: %v", err)
+		if verbose {
+			a.Logf("cookiesReady: false — cookie load error: %v", err)
+		}
 		return false
 	}
 	if strings.TrimSpace(info.Cookie) == "" {
-		a.Logf("cookiesReady: false — cookie string empty (SAPISID=%q, BaseURL=%q)", info.SAPISID, info.BaseURL)
+		if verbose {
+			a.Logf("cookiesReady: false — cookie string empty (SAPISID=%q, BaseURL=%q)", info.SAPISID, info.BaseURL)
+		}
 		return false
 	}
 	if info.SAPISID != "" || strings.Contains(info.Cookie, "__Secure-1PSID") {
 		return true
 	}
-	a.Logf("cookiesReady: false — no SAPISID or __Secure-1PSID (cookie len=%d)", len(info.Cookie))
+	if verbose {
+		a.Logf("cookiesReady: false — no SAPISID or __Secure-1PSID (cookie len=%d)", len(info.Cookie))
+	}
 	return false
 }
 
@@ -105,27 +121,47 @@ func (a *App) cookiesReady() bool {
 // Use this for routing/fallback decisions; use cookiesReady for session-health
 // reporting.
 func (a *App) directModeUsable() bool {
-	if !a.cookiesReady() {
-		a.Logf("directModeUsable: false — cookies not ready")
+	return a.checkDirectModeUsable(true)
+}
+
+func (a *App) directModeUsableQuiet() bool {
+	return a.checkDirectModeUsable(false)
+}
+
+func (a *App) checkDirectModeUsable(verbose bool) bool {
+	if !a.checkCookiesReady(verbose) {
+		if verbose {
+			a.Logf("directModeUsable: false — cookies not ready")
+		}
 		return false
 	}
-	if a.Gem != nil && a.Gem.BardUnsupported() {
+	if a.Gem != nil && a.Gem.UsesDiscoveryEngine() {
 		if a.Gem.HasDiscoveryTemplate() {
-			a.Logf("directModeUsable: true — Discovery Engine template captured")
+			if verbose {
+				a.Logf("directModeUsable: true — Discovery Engine template captured")
+			}
 			return true
 		}
 		if a.Gem.HasEnterpriseWidgetAuth() {
-			a.Logf("directModeUsable: true — %s", a.Gem.EnterpriseWidgetAuthStatus())
+			if verbose {
+				a.Logf("directModeUsable: true — %s", a.Gem.EnterpriseWidgetAuthStatus())
+			}
 			return true
 		}
 		if a.Cfg.DiscoveryEngineEndpoint != "" {
-			a.Logf("directModeUsable: true — Discovery Engine endpoint configured: %s", a.Cfg.DiscoveryEngineEndpoint)
+			if verbose {
+				a.Logf("directModeUsable: true — Discovery Engine endpoint configured: %s", a.Cfg.DiscoveryEngineEndpoint)
+			}
 			return true
 		}
-		a.Logf("directModeUsable: false — Enterprise origin, no template captured, DiscoveryEngineEndpoint='%s' (empty)", a.Cfg.DiscoveryEngineEndpoint)
+		if verbose {
+			a.Logf("directModeUsable: false — Enterprise origin, no template captured, DiscoveryEngineEndpoint='%s' (empty)", a.Cfg.DiscoveryEngineEndpoint)
+		}
 		return false
 	}
-	a.Logf("directModeUsable: true — Bard web RPC available")
+	if verbose {
+		a.Logf("directModeUsable: true — Bard web RPC available")
+	}
 	return true
 }
 

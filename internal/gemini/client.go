@@ -406,10 +406,14 @@ func (c *Client) triageStatus(resp *http.Response) error {
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
+		msg := fmt.Sprintf("upstream HTTP %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusBadRequest && strings.TrimSpace(c.Cfg.DiscoveryEngineEndpoint) != "" {
+			msg += " (if this is a Gemini Enterprise account, set its origin to https://vertexaisearch.cloud.google.com in /ui or re-sync cookies via the extension)"
+		}
 		return &UpstreamError{
 			Status: resp.StatusCode,
 			Kind:   "http",
-			Msg:    fmt.Sprintf("upstream HTTP %d", resp.StatusCode),
+			Msg:    msg,
 		}
 	}
 	return nil
@@ -420,7 +424,7 @@ func (c *Client) Generate(prompt string, opt ModelOptions, fileRefs []string) (s
 	// Origins without the Bard web RPC (Gemini Enterprise) cannot use
 	// batchexecute — replay the captured Discovery Engine streamAssist request
 	// instead (works with the browser closed), or fail with an actionable error.
-	if c.BardUnsupported() {
+	if c.UsesDiscoveryEngine() {
 		return c.enterpriseGenerate(prompt, opt)
 	}
 
@@ -546,7 +550,7 @@ func (c *Client) GenerateStream(prompt string, opt ModelOptions, fileRefs []stri
 	c.EnsureModelsDiscovered()
 	// Same routing as Generate: no Bard web RPC means the Discovery Engine
 	// streamAssist replay path (or an actionable error).
-	if c.BardUnsupported() {
+	if c.UsesDiscoveryEngine() {
 		return c.enterpriseGenerateStream(prompt, opt, emit)
 	}
 

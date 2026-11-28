@@ -330,8 +330,8 @@ func buildAccountStatus(meta AccountMeta, isDefault bool, app *App) AccountStatu
 		st.CookieUpdatedAt = fi.ModTime().UTC().Format(time.RFC3339)
 	}
 
-	st.CookiesReady = app.cookiesReady()
-	st.DirectModeUsable = app.directModeUsable()
+	st.CookiesReady = app.cookiesReadyQuiet()
+	st.DirectModeUsable = app.directModeUsableQuiet()
 
 	if app.Gem != nil {
 		st.ConfiguredBaseURL = app.Gem.Cfg.BaseURL
