@@ -73,6 +73,18 @@ The extension can push cookies to a server running anywhere — not just localho
 
 The background worker, content script bridge, and popup all use the saved address and token automatically. When Google later rejects the session (expired cookies/XSRF), the server notifies you via its configured `notify_webhook` — just open Gemini once and the extension re-syncs automatically.
 
+### Enterprise + Gemini web in one Chrome profile (v1.5.8+)
+
+One Google account can unlock both Gemini Enterprise (`vertexaisearch.cloud.google.com`) and consumer Gemini (`gemini.google.com`). Without extra settings the extension sends only the **first** Gemini tab to the server, so having both open makes them fight over one account.
+
+To feed both at once:
+
+1. In the Account Manager (`/ui`), add a second account, e.g. `img`.
+2. In the popup, leave **Account ID** as the Enterprise account (empty = `default`) and set **Gemini web account ID** to `img`.
+3. Click **Save & Sync Now** and keep both tabs open.
+
+Enterprise/business tabs then sync and bridge to the main account, and `gemini.google.com` tabs to `img` (`/a/img/v1`). Leave the field empty to keep the old single-account behaviour.
+
 ### Chat Mode Selector
 
 The popup includes a **Chat Mode** selector controlling where API requests land in the open Gemini tab:

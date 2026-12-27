@@ -53,6 +53,27 @@ function resolveBridgeBaseUrl(rawUrl, accountId) {
   return `${base}/a/${encodeURIComponent(acc)}`;
 }
 
+// isGeminiWebHost reports whether a tab URL (or bare hostname) is consumer
+// Gemini web (gemini.google.com), as opposed to Gemini Enterprise.
+function isGeminiWebHost(urlOrHost) {
+  let host = String(urlOrHost || "").trim();
+  if (/^https?:\/\//i.test(host)) {
+    try { host = new URL(host).hostname; } catch (e) { return false; }
+  }
+  return host.toLowerCase() === "gemini.google.com";
+}
+
+// accountForTab picks the server account a tab belongs to. When the optional
+// "Gemini web account" is set, gemini.google.com tabs go to that account and
+// Enterprise/business tabs keep using the main account, so one Chrome profile
+// can feed both at once. Without it, every tab uses the main account (old
+// behaviour).
+function accountForTab(urlOrHost, accountId, geminiWebAccountId) {
+  const web = String(geminiWebAccountId || "").trim().toLowerCase();
+  if (web && isGeminiWebHost(urlOrHost)) return web;
+  return String(accountId || "").trim().toLowerCase();
+}
+
 function buildBridgeHeaders(token, extra) {
   const h = Object.assign({}, extra || {});
   if (token) h["X-Bridge-Token"] = token;
@@ -61,18 +82,21 @@ function buildBridgeHeaders(token, extra) {
 
 // Export pure helpers for Node.js unit tests
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { normalizeServerUrl, resolveBridgeBaseUrl, buildBridgeHeaders };
+  module.exports = { normalizeServerUrl, resolveBridgeBaseUrl, buildBridgeHeaders, isGeminiWebHost, accountForTab };
 }
 
-async function getBridgeConfig() {
+// getBridgeConfig resolves the server URL for a tab (pass the tab URL so
+// gemini.google.com tabs can route to the separate Gemini web account).
+async function getBridgeConfig(tabUrl) {
   try {
-    const res = await chrome.storage.local.get(["serverUrl", "bridgeToken", "accountId"]);
+    const res = await chrome.storage.local.get(["serverUrl", "bridgeToken", "accountId", "geminiWebAccountId"]);
     return {
-      url: resolveBridgeBaseUrl(res.serverUrl, res.accountId),
-      token: String(res.bridgeToken || "").trim()
+      url: resolveBridgeBaseUrl(res.serverUrl, accountForTab(tabUrl, res.accountId, res.geminiWebAccountId)),
+      token: String(res.bridgeToken || "").trim(),
+      split: String(res.geminiWebAccountId || "").trim() !== ""
     };
   } catch (e) {
-    return { url: DEFAULT_SERVER_URL, token: "" };
+    return { url: DEFAULT_SERVER_URL, token: "", split: false };
   }
 }
 
@@ -123,6 +147,64 @@ async function extractXsrfFromTab(tabId) {
   return "";
 }
 
+// pushSessionFor harvests the per-tab session details (XSRF, auth user, origin,
+// csesidx) from `tab` (may be undefined = cookie-only refresh) and posts them to
+// the account that tab belongs to.
+async function pushSessionFor(tab, cookieString, sapisid, reason, includeServerToken) {
+  let xsrf = "";
+  let authUser = "";
+  let harvestOrigin = "";
+  let harvestCsesidx = "";
+  if (tab) {
+    try {
+      xsrf = await extractXsrfFromTab(tab.id);
+      const m = (tab.url || "").match(/\/u\/(\d+)\//);
+      if (m) authUser = m[1];
+      // XSRF tokens are origin-specific — tell the server which origin this
+      // session came from so direct-mode requests target it, not a stale
+      // configured base_url.
+      try {
+        harvestOrigin = new URL(tab.url).origin;
+      } catch (e) {}
+      // Gemini Enterprise widget calls need the conversation/config sequence
+      // id (?csesidx=...) to mint the XSRF-signed JWT, so harvest it from the
+      // tab URL whenever the app exposes it.
+      try {
+        const cm = (tab.url || "").match(/[?&]csesidx=(\d+)/);
+        if (cm) harvestCsesidx = cm[1];
+      } catch (e) {}
+    } catch (e) {}
+  }
+
+  const payload = { cookie: cookieString, sapisid };
+  if (xsrf) payload.xsrf_token = xsrf;
+  if (authUser) payload.auth_user = authUser;
+  if (harvestOrigin) payload.origin = harvestOrigin;
+  if (harvestCsesidx) payload.csesidx = harvestCsesidx;
+  if (includeServerToken) {
+    try {
+      const st = await chrome.storage.local.get(["serverToken"]);
+      if (st && st.serverToken) payload.server_token = String(st.serverToken);
+    } catch (e) {}
+  }
+
+  const cfg = await getBridgeConfig(tab ? tab.url : "");
+  const res = await fetch(`${cfg.url}/bridge/cookies`, {
+    method: "POST",
+    headers: buildBridgeHeaders(cfg.token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload)
+  });
+  if (res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (data && data.auth_error) {
+      console.warn("[Web2API] Cookie auth error reported by server:", data.auth_error);
+    }
+    console.log(`[Web2API] Cookies synced to ${cfg.url} (${reason}): ${cookieString.length} bytes, xsrf=${!!xsrf}`);
+  } else if (res.status === 401 || res.status === 403) {
+    console.warn("[Web2API] Cookie sync rejected (HTTP " + res.status + ") — check bridge token in extension settings.");
+  }
+}
+
 async function syncCookiesNow(reason) {
   try {
     const { cookieString, sapisid, hasPSID } = await collectCookies();
@@ -131,17 +213,14 @@ async function syncCookiesNow(reason) {
       return;
     }
 
-    // Try to grab the XSRF token from any open Gemini-ish tab (best effort).
-    let xsrf = "";
-    let authUser = "";
-    let harvestOrigin = "";
-    let harvestCsesidx = "";
+    let webTabs = [];
+    let entTabs = [];
     try {
-      const tabs = await chrome.tabs.query({ url: "*://gemini.google.com/*" });
-      const entTabs = await chrome.tabs.query({ url: "*://vertexaisearch.cloud.google.com/*" });
+      webTabs = await chrome.tabs.query({ url: "*://gemini.google.com/*" });
+      const vTabs = await chrome.tabs.query({ url: "*://vertexaisearch.cloud.google.com/*" });
       const bizTabs = await chrome.tabs.query({ url: "*://business.gemini.google/*" });
-      const allTabs = [...tabs, ...entTabs, ...bizTabs];
-      const tab = allTabs.find((t) => t && t.id);
+      entTabs = [...vTabs, ...bizTabs];
+      const allTabs = [...webTabs, ...entTabs];
 
       // Keep bridge tabs alive: Chrome Memory Saver discards idle tabs, killing
       // the content script's poll/heartbeat loops — and a frozen tab cannot even
@@ -156,51 +235,22 @@ async function syncCookiesNow(reason) {
           reportFrozen(t, true);
         }
       }
-
-      if (tab) {
-        xsrf = await extractXsrfFromTab(tab.id);
-        const m = (tab.url || "").match(/\/u\/(\d+)\//);
-        if (m) authUser = m[1];
-        // XSRF tokens are origin-specific — tell the server which origin this
-        // session came from so direct-mode requests target it, not a stale
-        // configured base_url.
-        try {
-          harvestOrigin = new URL(tab.url).origin;
-        } catch (e) {}
-        // Gemini Enterprise widget calls need the conversation/config sequence
-        // id (?csesidx=...) to mint the XSRF-signed JWT, so harvest it from the
-        // tab URL whenever the app exposes it.
-        try {
-          const cm = (tab.url || "").match(/[?&]csesidx=(\d+)/);
-          if (cm) harvestCsesidx = cm[1];
-        } catch (e) {}
-      }
     } catch (e) {}
 
-    const payload = { cookie: cookieString, sapisid };
-    if (xsrf) payload.xsrf_token = xsrf;
-    if (authUser) payload.auth_user = authUser;
-    if (harvestOrigin) payload.origin = harvestOrigin;
-    if (harvestCsesidx) payload.csesidx = harvestCsesidx;
-    try {
-      const st = await chrome.storage.local.get(["serverToken"]);
-      if (st && st.serverToken) payload.server_token = String(st.serverToken);
-    } catch (e) {}
-
+    const webTab = webTabs.find((t) => t && t.id);
+    const entTab = entTabs.find((t) => t && t.id);
     const cfg = await getBridgeConfig();
-    const res = await fetch(`${cfg.url}/bridge/cookies`, {
-      method: "POST",
-      headers: buildBridgeHeaders(cfg.token, { "Content-Type": "application/json" }),
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      if (data && data.auth_error) {
-        console.warn("[Web2API] Cookie auth error reported by server:", data.auth_error);
+    if (cfg.split) {
+      // Split mode: Enterprise/business tab -> main account, gemini.google.com
+      // tab -> Gemini web account. The main account still gets a cookie-only
+      // refresh when no Enterprise tab is open (keeps its stored origin).
+      await pushSessionFor(entTab, cookieString, sapisid, reason, true).catch(() => {});
+      if (webTab) {
+        await pushSessionFor(webTab, cookieString, sapisid, reason, false).catch(() => {});
       }
-      console.log(`[Web2API] Cookies synced to ${cfg.url} (${reason}): ${cookieString.length} bytes, xsrf=${!!xsrf}`);
-    } else if (res.status === 401 || res.status === 403) {
-      console.warn("[Web2API] Cookie sync rejected (HTTP " + res.status + ") — check bridge token in extension settings.");
+    } else {
+      // Single-account mode (original behaviour): first Gemini-ish tab wins.
+      await pushSessionFor(webTab || entTab, cookieString, sapisid, reason, true);
     }
   } catch (e) {
     // Server offline or unreachable — stay silent; next alarm retries.
@@ -209,7 +259,7 @@ async function syncCookiesNow(reason) {
 
 async function reportFrozen(tab, frozen) {
   try {
-    const cfg = await getBridgeConfig();
+    const cfg = await getBridgeConfig(tab && tab.url);
     await fetch(`${cfg.url}/bridge/frozen`, {
       method: "POST",
       headers: buildBridgeHeaders(cfg.token, { "Content-Type": "application/json" }),
