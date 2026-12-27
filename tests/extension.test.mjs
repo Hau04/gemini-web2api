@@ -1246,3 +1246,32 @@ test("jsonEscapeInner matches JSON string encoding", () => {
   // ...and must differ from the raw form so substitution finds the right text.
   assert.notEqual(escaped, tricky);
 });
+
+// ---------------------------------------------------------------------------
+// background.js split-account routing (Enterprise tab + gemini.google.com tab)
+// ---------------------------------------------------------------------------
+test("accountForTab routes gemini.google.com tabs to the Gemini web account only when set", () => {
+  const bg = require("../extension/background.js");
+  assert.equal(bg.isGeminiWebHost("https://gemini.google.com/app"), true);
+  assert.equal(bg.isGeminiWebHost("gemini.google.com"), true);
+  assert.equal(bg.isGeminiWebHost("https://vertexaisearch.cloud.google.com/home/cid/x"), false);
+  assert.equal(bg.isGeminiWebHost(""), false);
+
+  // Split mode: web tab -> img, Enterprise/business tab -> main account.
+  assert.equal(bg.accountForTab("https://gemini.google.com/app", "", "img"), "img");
+  assert.equal(bg.accountForTab("https://vertexaisearch.cloud.google.com/home/cid/x", "", "img"), "");
+  assert.equal(bg.accountForTab("https://business.gemini.google/", "Work", "img"), "work");
+  // No tab URL (cookie-only refresh) -> main account.
+  assert.equal(bg.accountForTab("", "work", "img"), "work");
+  // Single-account mode keeps the old behaviour.
+  assert.equal(bg.accountForTab("https://gemini.google.com/app", "work", ""), "work");
+
+  assert.equal(
+    bg.resolveBridgeBaseUrl("https://g.example.com/v1", bg.accountForTab("https://gemini.google.com/app", "", "IMG")),
+    "https://g.example.com/a/img"
+  );
+  assert.equal(
+    bg.resolveBridgeBaseUrl("https://g.example.com", bg.accountForTab("https://vertexaisearch.cloud.google.com/", "", "img")),
+    "https://g.example.com"
+  );
+});

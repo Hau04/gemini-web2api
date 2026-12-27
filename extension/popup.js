@@ -17,6 +17,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const cookieSyncDetail = document.getElementById("cookieSyncDetail");
   const serverUrlInput = document.getElementById("serverUrlInput");
   const accountIdInput = document.getElementById("accountIdInput");
+  const geminiWebAccountIdInput = document.getElementById("geminiWebAccountIdInput");
   const bridgeTokenInput = document.getElementById("bridgeTokenInput");
   const saveSettingsBtn = document.getElementById("saveSettingsBtn");
   const openAccountsBtn = document.getElementById("openAccountsBtn");
@@ -85,7 +86,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Load saved server address + account id + token (awaited so all status fetches below use them)
   if (chrome.storage && chrome.storage.local) {
     await new Promise((resolve) => {
-      chrome.storage.local.get(["serverUrl", "bridgeToken", "accountId", "chatMode"], (res) => {
+      chrome.storage.local.get(["serverUrl", "bridgeToken", "accountId", "geminiWebAccountId", "chatMode"], (res) => {
+        if (res && res.geminiWebAccountId && geminiWebAccountIdInput) {
+          geminiWebAccountIdInput.value = res.geminiWebAccountId;
+        }
         if (res && res.serverUrl) {
           rawServerUrl = res.serverUrl;
           serverUrlInput.value = res.serverUrl;
@@ -112,7 +116,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     serverUrl = computeEffectiveUrl(rawServerUrl, accountId);
     bridgeToken = bridgeTokenInput.value.trim();
     if (chrome.storage && chrome.storage.local) {
-      chrome.storage.local.set({ serverUrl: rawServerUrl, accountId, bridgeToken });
+      const geminiWebAccountId = geminiWebAccountIdInput ? geminiWebAccountIdInput.value.trim().toLowerCase() : "";
+      chrome.storage.local.set({ serverUrl: rawServerUrl, accountId, geminiWebAccountId, bridgeToken });
     }
     saveSettingsBtn.textContent = "Saved! Syncing...";
     // Tell the background service worker to push cookies to the (new) server now.

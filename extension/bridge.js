@@ -10,6 +10,8 @@
   const DEFAULT_BRIDGE_URL = "http://localhost:8081";
   let RAW_SERVER_URL = DEFAULT_BRIDGE_URL;
   let ACCOUNT_ID = "";
+  // Optional separate account for gemini.google.com tabs (split mode).
+  let GEMINI_WEB_ACCOUNT_ID = "";
   let BRIDGE_URL = DEFAULT_BRIDGE_URL;
   let BRIDGE_TOKEN = "";
 
@@ -30,7 +32,11 @@
 
   function recomputeBridgeUrl() {
     const base = normalizeServerUrl(RAW_SERVER_URL);
-    const acc = String(ACCOUNT_ID || "").trim().toLowerCase();
+    const host = (globalScope.location && globalScope.location.hostname) || "";
+    const webAcc = String(GEMINI_WEB_ACCOUNT_ID || "").trim().toLowerCase();
+    const acc = webAcc && host.toLowerCase() === "gemini.google.com"
+      ? webAcc
+      : String(ACCOUNT_ID || "").trim().toLowerCase();
     if (!acc || acc === "default" || /\/a\/[^/]+$/i.test(base)) {
       BRIDGE_URL = base;
     } else {
@@ -40,9 +46,10 @@
 
   // Load configurable server address + bridge token + account id (set from the extension popup)
   if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get(["serverUrl", "bridgeToken", "accountId"], (res) => {
+    chrome.storage.local.get(["serverUrl", "bridgeToken", "accountId", "geminiWebAccountId"], (res) => {
       if (res && res.serverUrl) RAW_SERVER_URL = res.serverUrl;
       if (res && res.accountId) ACCOUNT_ID = String(res.accountId);
+      if (res && res.geminiWebAccountId) GEMINI_WEB_ACCOUNT_ID = String(res.geminiWebAccountId);
       if (res && res.bridgeToken) BRIDGE_TOKEN = String(res.bridgeToken);
       recomputeBridgeUrl();
     });
@@ -51,6 +58,7 @@
         if (area !== "local") return;
         if (changes.serverUrl) RAW_SERVER_URL = changes.serverUrl.newValue || DEFAULT_BRIDGE_URL;
         if (changes.accountId) ACCOUNT_ID = String(changes.accountId.newValue || "");
+        if (changes.geminiWebAccountId) GEMINI_WEB_ACCOUNT_ID = String(changes.geminiWebAccountId.newValue || "");
         if (changes.bridgeToken) BRIDGE_TOKEN = String(changes.bridgeToken.newValue || "");
         recomputeBridgeUrl();
       });
