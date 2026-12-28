@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ikhsan3adi/gemini-web2api/internal/awsquick"
 	"github.com/ikhsan3adi/gemini-web2api/internal/bridge"
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
 	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
@@ -17,6 +18,7 @@ import (
 type App struct {
 	AccountID  string
 	Cfg        config.Config
+	AWSQuick   *awsquick.Proxy
 	Gem        *gemini.Client
 	Tokens     *multimodal.TokenCache
 	Bridge     *bridge.Hub
@@ -99,6 +101,7 @@ func newAccountApp(cfg config.Config, version, accountID string) *App {
 	app := &App{
 		AccountID:  accountID,
 		Cfg:        cfg,
+		AWSQuick:   awsquick.New(cfg),
 		Gem:        gemClient,
 		Tokens:     multimodal.NewTokenCache(cfg, gemClient.Cookies, httpClient),
 		Bridge:     hub,

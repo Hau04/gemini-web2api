@@ -159,6 +159,9 @@ func main() {
 	if cfg.ToolModel != "" {
 		fmt.Printf("  Tool model:  %s (tool-enabled requests)\n", cfg.ToolModel)
 	}
+	if app.AWSQuick != nil && app.AWSQuick.Enabled() {
+		fmt.Printf("  AWS Quick:   %s (models: %s)\n", app.AWSQuick.URL, app.AWSQuick.Prefix+"*")
+	}
 	if app.Gem.UsesDiscoveryEngine() {
 		attachments := "text-inline fallback only — attach one file in the Gemini Enterprise tab once, or set discovery_engine_upload_endpoint"
 		switch {

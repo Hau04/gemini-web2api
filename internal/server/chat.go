@@ -103,6 +103,15 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		modelStr = a.Cfg.DefaultModel
 	}
 
+	// Route Amazon Quick models to the standalone magpie-aws-quick sidecar
+	// before any Gemini model resolution or bridge pacing applies.
+	if a.AWSQuick != nil {
+		if upstream, ok := a.AWSQuick.Match(modelStr); ok {
+			a.AWSQuick.ForwardChat(w, r, bodyBytes, upstream)
+			return
+		}
+	}
+
 	if req.ToolChoice == nil {
 		req.ToolChoice = "auto"
 	}

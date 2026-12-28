@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Config struct {
@@ -118,6 +119,22 @@ type Config struct {
 	// readable if the tenant's file reader exposes it; the prompt always is. Set
 	// false to keep prompts small and trust the upload path entirely.
 	EnterpriseMirrorTextInline bool `json:"enterprise_mirror_text_inline"`
+	// AWSQuickProxyURL is the base URL of the standalone magpie-aws-quick proxy
+	// (e.g. "http://127.0.0.1:3426/v1"). When set, model IDs beginning with
+	// AWSQuickModelPrefix are routed to that OpenAI-compatible sidecar, letting
+	// this gateway serve both Gemini and Amazon Quick (Claude) models from one
+	// endpoint. Empty disables the integration entirely.
+	AWSQuickProxyURL string `json:"aws_quick_proxy_url"`
+	// AWSQuickProxyToken is the optional PROXY_TOKEN of the sidecar, sent as a
+	// Bearer token on forwarded requests.
+	AWSQuickProxyToken string `json:"aws_quick_proxy_token"`
+	// AWSQuickModelPrefix marks model IDs that belong to the AWS Quick sidecar.
+	// The prefix is stripped before forwarding to the sidecar. Default "aws-quick/".
+	AWSQuickModelPrefix string `json:"aws_quick_model_prefix"`
+	// AWSQuickModels optionally lists the model IDs advertised for the sidecar
+	// (with prefix). When empty, the list is discovered from the sidecar's
+	// /v1/models at request time, falling back to the four Quick tiers.
+	AWSQuickModels []string `json:"aws_quick_models"`
 }
 
 func Default() Config {
@@ -171,6 +188,7 @@ func Default() Config {
 		EnterpriseAutoAttachMinBytes:   0,
 		EnterpriseAttachLargePrompt:    true,
 		EnterpriseMirrorTextInline:     true,
+		AWSQuickModelPrefix:            "aws-quick/",
 	}
 }
 
@@ -240,6 +258,10 @@ func Load(path string) (Config, error) {
 		EnterpriseMirrorTextInline     *bool             `json:"enterprise_mirror_text_inline"`
 		EnterpriseMaxPromptChars       *int              `json:"enterprise_max_prompt_chars"`
 		DiscoveryEngineToolsSpec       *string           `json:"discovery_engine_tools_spec"`
+		AWSQuickProxyURL               *string           `json:"aws_quick_proxy_url"`
+		AWSQuickProxyToken             *string           `json:"aws_quick_proxy_token"`
+		AWSQuickModelPrefix            *string           `json:"aws_quick_model_prefix"`
+		AWSQuickModels                 *[]string         `json:"aws_quick_models"`
 	}
 
 	if err := json.Unmarshal(data, &aux); err != nil {
@@ -398,6 +420,18 @@ func Load(path string) (Config, error) {
 	}
 	if aux.EnterpriseAttachLargePrompt != nil {
 		cfg.EnterpriseAttachLargePrompt = *aux.EnterpriseAttachLargePrompt
+	}
+	if aux.AWSQuickProxyURL != nil {
+		cfg.AWSQuickProxyURL = strings.TrimSpace(*aux.AWSQuickProxyURL)
+	}
+	if aux.AWSQuickProxyToken != nil {
+		cfg.AWSQuickProxyToken = *aux.AWSQuickProxyToken
+	}
+	if aux.AWSQuickModelPrefix != nil && *aux.AWSQuickModelPrefix != "" {
+		cfg.AWSQuickModelPrefix = *aux.AWSQuickModelPrefix
+	}
+	if aux.AWSQuickModels != nil {
+		cfg.AWSQuickModels = *aux.AWSQuickModels
 	}
 
 	return cfg, nil
