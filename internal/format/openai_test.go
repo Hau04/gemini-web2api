@@ -1143,5 +1143,34 @@ func TestFileFromPartDirectlyAttachedFile(t *testing.T) {
 	}
 }
 
+func TestParseToolCalls_RepairsInvalidJSONStringEscapes(t *testing.T) {
+	// Regression: LLMs frequently emit shell escapes like \` or \$ or regex \d
+	// inside JSON string arguments, and sometimes omit the newline before closing ```.
+	fence := "\x60\x60\x60"
+	bt := "\x60"
+	raw := fence + "tool_call\n" +
+		`{"name": "Bash", "arguments": {"command": "gh pr create --body \"Uses \` + bt + `windows/extras/seeds/\` + bt + ` and \$HOME and \d+\"", "description": "Open PR"}}` +
+		fence
+
+	clean, calls := ParseToolCalls(raw)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 tool call, got %d (clean=%q)", len(calls), clean)
+	}
+	if calls[0].Function.Name != "Bash" {
+		t.Fatalf("name = %q, want Bash", calls[0].Function.Name)
+	}
+	var args map[string]string
+	if err := json.Unmarshal([]byte(calls[0].Function.Arguments), &args); err != nil {
+		t.Fatalf("failed to unmarshal arguments %q: %v", calls[0].Function.Arguments, err)
+	}
+	wantCmd := `gh pr create --body "Uses \` + "`" + `windows/extras/seeds/\` + "`" + ` and \$HOME and \d+"`
+	if args["command"] != wantCmd {
+		t.Errorf("command = %q, want %q", args["command"], wantCmd)
+	}
+	if clean != "" {
+		t.Errorf("clean = %q, want empty", clean)
+	}
+}
+
 
 
