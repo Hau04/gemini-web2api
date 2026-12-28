@@ -1434,9 +1434,82 @@ func decodeToolCallPayload(content string, opts toolParseOpts) []models.OpenAITo
 	}
 	cleaned := reTrailingJSONCommas.ReplaceAllString(trimmed, "$1")
 	if cleaned != trimmed {
-		return decodeStream(cleaned)
+		if calls := decodeStream(cleaned); len(calls) > 0 {
+			return calls
+		}
+	}
+	repaired := repairInvalidJSONStringEscapes(cleaned)
+	if repaired != cleaned {
+		if calls := decodeStream(repaired); len(calls) > 0 {
+			return calls
+		}
 	}
 	return nil
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+// repairInvalidJSONStringEscapes repairs common LLM JSON string escaping mistakes
+// inside tool_call payloads (such as shell/regex escapes like \`, \$, \', \d, \s,
+// or raw unescaped newlines/tabs inside string literals) by escaping the offending
+// backslash or control character so encoding/json can decode the payload.
+func repairInvalidJSONStringEscapes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	inString := false
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			b.WriteByte(c)
+			continue
+		}
+
+		switch c {
+		case '"':
+			inString = false
+			b.WriteByte(c)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\\':
+			if i+1 >= len(s) {
+				b.WriteString(`\\`)
+				continue
+			}
+			next := s[i+1]
+			switch next {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				b.WriteByte('\\')
+				b.WriteByte(next)
+				i++
+			case 'u':
+				if i+5 < len(s) && isHexDigit(s[i+2]) && isHexDigit(s[i+3]) && isHexDigit(s[i+4]) && isHexDigit(s[i+5]) {
+					b.WriteString(s[i : i+6])
+					i += 5
+				} else {
+					b.WriteString(`\\u`)
+					i++
+				}
+			default:
+				// Invalid JSON escape (e.g. \`, \$, \', \d): preserve literal backslash.
+				b.WriteString(`\\`)
+				b.WriteByte(next)
+				i++
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 func extractBlocksWithRegex(text string, re *regexp.Regexp, opts toolParseOpts) (string, []models.OpenAIToolCall) {
