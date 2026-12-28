@@ -49,5 +49,9 @@
   "notify_format": "ntfy",
   "discovery_engine_endpoint": "",
   "discovery_engine_config_id": "",
-  "discovery_engine_server_token": ""
+  "discovery_engine_server_token": "",
+  "aws_quick_proxy_url": "",
+  "aws_quick_proxy_token": "",
+  "aws_quick_model_prefix": "aws-quick/",
+  "aws_quick_models": []
 }

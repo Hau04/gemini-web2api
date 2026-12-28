@@ -35,6 +35,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 			"image_generation":      true,
 			"video_generation":      true,
 			"multi_account":         true,
+			"aws_quick":             a.AWSQuick != nil && a.AWSQuick.Enabled(),
 		},
 		"status":  "ok",
 		"account": a.AccountID,
@@ -47,6 +48,9 @@ func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 	data := make([]map[string]any, 0, len(models.MODELS))
 	for name, m := range models.MODELS {
 		data = append(data, modelDescriptor(name, m))
+	}
+	if a.AWSQuick != nil {
+		data = append(data, a.AWSQuick.Models()...)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -69,6 +73,23 @@ func (a *App) handleModelGet(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, modelDescriptor(name, m))
 			return
 		}
+	}
+	if a.AWSQuick != nil && a.AWSQuick.HasModel(id) {
+		upstream, _ := a.AWSQuick.Match(id)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":                id,
+			"object":            "model",
+			"created":           1700000000,
+			"owned_by":          "amazon-quick",
+			"description":       "Amazon Quick (Claude) via magpie-aws-quick sidecar; tier=" + upstream,
+			"context_window":    200000,
+			"max_output_tokens": 65536,
+			"capabilities": map[string]any{
+				"streaming": true, "tools": true, "mcp": true,
+				"vision": true, "json_mode": true,
+			},
+		})
+		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]any{
 		"error": map[string]any{

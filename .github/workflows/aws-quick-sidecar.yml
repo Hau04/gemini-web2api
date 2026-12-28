@@ -1,0 +1,70 @@
+name: AWS Quick Sidecar
+
+# Packages the standalone magpie-aws-quick OpenAI-compatible proxy
+# (bin/serve.mjs + lib/) as a sidecar asset so gemini-web2api can route
+# aws-quick/* model IDs to Amazon Quick (Claude) from one unified endpoint.
+# See docs/aws-quick.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      magpie_version:
+        description: "magpie-aws-quick npm version"
+        required: false
+        default: "0.1.26"
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  sidecar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve version
+        id: ver
+        run: |
+          V="${{ inputs.magpie_version }}"
+          if [ -z "$V" ]; then V="0.1.26"; fi
+          echo "value=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch magpie-aws-quick npm tarball
+        env:
+          VERSION: ${{ steps.ver.outputs.value }}
+        run: |
+          mkdir -p sidecar
+          curl -fsSL "https://registry.npmjs.org/magpie-aws-quick/-/magpie-aws-quick-${VERSION}.tgz" -o mq.tgz
+          tar -xzf mq.tgz -C sidecar --strip-components=1
+          # Keep only what the standalone proxy needs.
+          cd sidecar
+          rm -rf opencode.mjs opencode2.mjs index.mjs PROTOCOL.md PROTOCOL.zh-CN.md README.md README.zh-CN.md
+          cd ..
+          cat > sidecar/START-SIDECAR.sh <<'EOF'
+          #!/usr/bin/env bash
+          # Start the standalone Amazon Quick (Claude) proxy on 127.0.0.1:3426/v1
+          # Sign in once via Browser OAuth (or local credentials), then set
+          # "aws_quick_proxy_url": "http://127.0.0.1:3426/v1" in gemini-web2api config.json.
+          export PORT="${PORT:-3426}"
+          export HOST="${HOST:-127.0.0.1}"
+          # export PROXY_TOKEN="change-me"
+          exec node bin/serve.mjs
+          EOF
+          chmod +x sidecar/START-SIDECAR.sh
+          zip -r "aws-quick-sidecar-${VERSION}.zip" sidecar
+
+      - name: Upload sidecar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aws-quick-sidecar
+          path: aws-quick-sidecar-*.zip
+
+      - name: Attach to latest release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          files: aws-quick-sidecar-*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

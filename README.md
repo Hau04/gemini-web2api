@@ -18,6 +18,7 @@ A self-hosted Go gateway that turns **Gemini Consumer** (`gemini.google.com`) an
 
 - **OpenAI & Gemini APIs** — `/v1/chat/completions`, `/v1/responses`, `/v1/images/generations`, `/v1/videos/generations`, and `/v1beta/models/*`.
 - **Multi-Account Isolation** — Run multiple Gemini accounts in one container with isolated cookies, sessions, and templates, selected via URL (`/a/<account_id>/v1`).
+- **Optional Amazon Quick (Claude) sidecar** — Route `aws-quick/*` model IDs to a standalone `magpie-aws-quick` proxy so Gemini and Amazon Quick share one OpenAI-compatible endpoint. See [`docs/aws-quick.md`](./docs/aws-quick.md).
 - **Account Manager GUI (`/ui`)** — Add/delete accounts, paste or upload `cookie.json`, monitor live cookie status, and copy per-account API URLs.
 - **Direct Mode + Chrome Bridge** — Serves requests headlessly via synced cookies, with an optional Chrome MV3 extension (`extension/`) for auto-sync and fallback.
 - **Tools & Multimodal** — Supports function calling, vision/file attachments, and streaming SSE.
