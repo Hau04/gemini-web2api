@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -269,6 +270,68 @@ func TestPreconditionWithoutSessionSurfacesError(t *testing.T) {
 	}
 	if bodies != 1 {
 		t.Errorf("expected exactly 1 upstream call without a session, got %d", bodies)
+	}
+}
+
+// A fresh (session-less) request that is still refused with FAILED_PRECONDITION
+// means the inline transcript itself is over the tenant's budget: shrink it by
+// dropping the oldest turns, remember the ceiling, and retry.
+func TestInStreamPreconditionWithoutSessionShrinksPrompt(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "widgetCreateSession") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		_ = json.Unmarshal(raw, &payload)
+		query := ""
+		if sReq, ok := payload["streamAssistRequest"].(map[string]any); ok {
+			if q, ok := sReq["query"].(map[string]any); ok {
+				if parts, ok := q["parts"].([]any); ok && len(parts) > 0 {
+					if p0, ok := parts[0].(map[string]any); ok {
+						query, _ = p0["text"].(string)
+					}
+				}
+			}
+		}
+		mu.Lock()
+		queries = append(queries, query)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if len(query) > 9000 {
+			_, _ = w.Write([]byte(`[{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"streamAssistResponse":{"answer":{"state":"SUCCEEDED","replies":[{"groundedContent":{"content":{"text":"ok"}}}]}}}`))
+	}))
+	defer srv.Close()
+
+	rec := &sessionRecorder{}
+	rec.createErr = http.StatusUnauthorized
+	c := sessionTestClient(t, srv, rec, nil)
+
+	prompt := strings.Repeat("LINE_OF_OLD_TRANSCRIPT_0123456789\n", 600) // ~20 KB
+	if err := c.generateViaDiscoveryDirectStream(prompt, nil, "", ConversationInfo{}, "gemini-4-neon", nil, func(string) error { return nil }); err != nil {
+		t.Fatalf("precondition on an oversized fresh-session prompt must shrink and succeed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(queries) != 4 {
+		t.Fatalf("expected 4 attempts (3 shrinks then success), got %d", len(queries))
+	}
+	if len(queries[0]) < 19000 {
+		t.Errorf("first attempt should carry the full ~20k prompt, got %d chars", len(queries[0]))
+	}
+	if last := len(queries[len(queries)-1]); last > 9000 {
+		t.Errorf("last attempt = %d chars, want the prompt shrunk under 9000", last)
+	}
+	if got := c.promptCeiling(); got <= 0 || got >= len(prompt) {
+		t.Errorf("learned prompt ceiling = %d, want a limit below %d", got, len(prompt))
 	}
 }
 
