@@ -102,6 +102,17 @@ func (a *App) prepareDirectEnterpriseTurn(
 					return deltaPrompt, deltaAtts, fallback, owned, commit
 				}
 			}
+			// The conversation owns a session, but the transcript no longer
+			// extends what that session holds — the client compacted or rewrote
+			// its history (shorter message list, or a changed leading prefix).
+			// Sending the whole transcript into the old session duplicates its
+			// history and can push it over the tenant's budget, which Discovery
+			// Engine answers with FAILED_PRECONDITION ("Precondition check
+			// failed."). Start this conversation over in a fresh session: the
+			// full transcript below carries everything the model needs.
+			a.Gem.DropEnterpriseSession(convKey)
+			a.Logf("Enterprise: transcript for conversation %s no longer matches session %s (history compacted or rewritten) — starting a fresh session for this turn",
+				convKey, shortEnterpriseSessionID(owned))
 		}
 	}
 

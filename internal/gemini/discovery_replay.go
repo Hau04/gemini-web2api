@@ -211,6 +211,7 @@ type discoveryStream struct {
 	thinking    bool
 	failed      bool
 	failMsg     string
+	failStatus  string
 	emit        func(delta string) error
 	emitErr     error
 	onActivity  func()
@@ -271,6 +272,10 @@ func (s *discoveryStream) processObject(obj map[string]any) {
 		return
 	}
 	if errObj := asMap(obj["error"]); errObj != nil {
+		if st := strings.ToUpper(strings.TrimSpace(asString(errObj["status"]))); st != "" {
+			s.failed = true
+			s.failStatus = st
+		}
 		if msg := strings.TrimSpace(asString(errObj["message"])); msg != "" {
 			s.failed = true
 			s.failMsg = strings.Trim(msg, "")
@@ -812,6 +817,29 @@ func (c *Client) generateViaDiscoveryDirectStream(prompt string, fileIDs []strin
 				attempt-- // do not spend a retry on a stale session
 				continue
 			}
+			// FAILED_PRECONDITION while a session is attached: the tenant refuses
+			// to continue this session — its accumulated history is over budget,
+			// or a failed turn left it in a state that cannot be continued. The
+			// session is what is unusable, so drop it and retry once in a fresh
+			// one (promoting FullPrompt so no history is lost), exactly like the
+			// PROMPT_TOO_LARGE path below.
+			if !sessionDropped && sessionJSON != "" && preconditionFailed(bodyText) {
+				sessionDropped = true
+				c.Logf("Direct Discovery Engine streamAssist refused session %s with FAILED_PRECONDITION (HTTP %d, %d-char prompt) — dropping it and retrying in a fresh session: %s",
+					shortSessionName(session), resp.StatusCode, len(prompt), summarizeBody(bodyText))
+				c.evictEnterpriseSession(session, conv.Key)
+				if conv.FullPrompt != "" {
+					prompt = c.fitPrompt(conv.FullPrompt)
+					conv.FullPrompt = ""
+				}
+				fileIDs = nil
+				fileIDsJSON = "[]"
+				session = ""
+				sessionJSON = ""
+				body = buildBody()
+				attempt-- // not a transport retry
+				continue
+			}
 			// PROMPT_TOO_LARGE: the tenant's cap is smaller than we knew (or is not
 			// known yet). Shrink the prompt, remember the new ceiling, and retry —
 			// losing the oldest turns beats losing the whole turn.
@@ -866,14 +894,18 @@ func (c *Client) generateViaDiscoveryDirectStream(prompt string, fileIDs []strin
 		}
 
 		var (
-			startOnce    sync.Once
-			startErr     error
-			startErrMu   sync.Mutex
-			triggerStart = func() {
+			startOnce       sync.Once
+			startErr        error
+			streamCommitted bool
+			startErrMu      sync.Mutex
+			triggerStart    = func() {
 				if conv.OnStreamStart == nil {
 					return
 				}
 				startOnce.Do(func() {
+					startErrMu.Lock()
+					streamCommitted = true
+					startErrMu.Unlock()
 					if err := conv.OnStreamStart(); err != nil {
 						startErrMu.Lock()
 						startErr = err
@@ -950,6 +982,33 @@ func (c *Client) generateViaDiscoveryDirectStream(prompt string, fileIDs []strin
 			if msg == "" {
 				msg = "streamAssist answer state FAILED"
 			}
+			// In-band FAILED_PRECONDITION on a session-attached stream means the
+			// same thing as the HTTP form: the session can no longer be continued
+			// (history over budget, or a dangling turn after an earlier failure).
+			// Drop it and retry once in a fresh session — but only when nothing
+			// has been sent to the client yet, otherwise the answer would be
+			// corrupted by the retry.
+			startErrMu.Lock()
+			committed := streamCommitted
+			startErrMu.Unlock()
+			if !sessionDropped && sessionJSON != "" && !stream.hasText && !committed &&
+				(strings.EqualFold(stream.failStatus, "FAILED_PRECONDITION") || preconditionFailed([]byte(msg))) {
+				sessionDropped = true
+				c.Logf("Direct Discovery Engine streamAssist refused session %s with FAILED_PRECONDITION (%d-char prompt) — dropping it and retrying in a fresh session: %s",
+					shortSessionName(session), len(prompt), msg)
+				c.evictEnterpriseSession(session, conv.Key)
+				if conv.FullPrompt != "" {
+					prompt = c.fitPrompt(conv.FullPrompt)
+					conv.FullPrompt = ""
+				}
+				fileIDs = nil
+				fileIDsJSON = "[]"
+				session = ""
+				sessionJSON = ""
+				body = buildBody()
+				attempt-- // not a transport retry
+				continue
+			}
 			c.Logf("Direct Discovery Engine streamAssist failed: %s | upstream: %s", msg, summarizeBody([]byte(rawSniff.String())))
 			return &UpstreamError{Status: http.StatusBadGateway, Kind: "http", Msg: msg}
 		}
@@ -986,4 +1045,17 @@ func sessionNotFound(body []byte) bool {
 	return strings.Contains(lower, "does not exist") ||
 		strings.Contains(lower, "not_found") ||
 		strings.Contains(lower, "not found")
+}
+
+// preconditionFailed reports whether an upstream body or error message is a
+// gRPC FAILED_PRECONDITION refusal. Discovery Engine answers a session it can
+// no longer continue with the generic "Precondition check failed." — typically
+// because the session's accumulated history is over the tenant's budget, or a
+// failed/aborted turn left the conversation with a dangling user turn. The
+// session, not the prompt, is what has to be dropped: keeping it makes every
+// later turn fail with the same error.
+func preconditionFailed(body []byte) bool {
+	lower := strings.ToLower(string(body))
+	return strings.Contains(lower, "failed_precondition") ||
+		(strings.Contains(lower, "precondition") && strings.Contains(lower, "failed"))
 }

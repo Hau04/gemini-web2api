@@ -382,6 +382,22 @@ func (c *Client) evictEnterpriseSession(deadSession, convKey string) {
 	}
 }
 
+// DropEnterpriseSession evicts the assistant session owned by convKey so the
+// next turn of that conversation opens a fresh one. The server calls this when
+// the client's transcript no longer matches what the session holds (history
+// compaction, or the client rewrote its messages): re-sending the full
+// transcript into the old session would duplicate history and can push it over
+// the tenant's budget (FAILED_PRECONDITION), while a fresh session simply
+// receives the full transcript as its first turn.
+func (c *Client) DropEnterpriseSession(convKey string) {
+	key := strings.TrimSpace(convKey)
+	if key == "" {
+		return
+	}
+	owned := c.OwnedEnterpriseSession(key)
+	c.evictEnterpriseSession(owned, key)
+}
+
 type enterpriseSessionDelta struct {
 	fingerprints []string
 	toolNames    map[string]bool

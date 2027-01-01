@@ -119,3 +119,171 @@ func truncateBody(s string) string {
 	}
 	return s
 }
+
+// Discovery Engine answers a session it can no longer continue with an in-band
+// FAILED_PRECONDITION ("Precondition check failed.") inside an HTTP 200 stream.
+// Keeping that session makes every later turn fail with the same error, so the
+// client must drop it and retry once in a fresh session.
+func TestInStreamPreconditionDropsSessionAndRetries(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	creates := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "widgetCreateSession") {
+			mu.Lock()
+			creates++
+			n := creates
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"createSessionResponse":{"session":{"name":"collections/c/engines/e/sessions/` + itoa(n) + `"}}}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		body := string(raw)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body, "sessions/1") {
+			_, _ = w.Write([]byte(`[{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"streamAssistResponse":{"answer":{"state":"SUCCEEDED","replies":[{"groundedContent":{"content":{"text":"ok"}}}]}}}`))
+	}))
+	defer srv.Close()
+
+	rec := &sessionRecorder{}
+	c := sessionTestClient(t, srv, rec, nil)
+	c.enterpriseSession = "collections/c/engines/e/sessions/1"
+	creates = 1
+
+	var got strings.Builder
+	err := c.generateViaDiscoveryDirectStream("hello", nil, "", ConversationInfo{}, "gemini-4-neon", nil, func(delta string) error {
+		got.WriteString(delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("in-stream FAILED_PRECONDITION on a session must not fail the turn: %v", err)
+	}
+	if got.String() != "ok" {
+		t.Errorf("answer = %q, want ok from the fresh-session retry", got.String())
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("expected the rejected request plus one retry, got %d", len(bodies))
+	}
+	if !strings.Contains(bodies[0], "sessions/1") {
+		t.Errorf("first attempt should carry the cached session: %s", truncateBody(bodies[0]))
+	}
+	if strings.Contains(bodies[1], `"session"`) {
+		t.Errorf("the retry must go out without the poisoned session: %s", truncateBody(bodies[1]))
+	}
+	if !strings.Contains(rec.logText(), "FAILED_PRECONDITION") {
+		t.Errorf("the log must mention the precondition drop: %v", rec.logText())
+	}
+	if got := c.enterpriseSessionName(); strings.Contains(got, "sessions/1") {
+		t.Errorf("poisoned session is still cached: %q", got)
+	}
+}
+
+// Same refusal delivered as an HTTP error body (not a 200 stream) must also
+// drop the session and retry once.
+func TestHTTPPreconditionDropsSessionAndRetries(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	creates := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "widgetCreateSession") {
+			mu.Lock()
+			creates++
+			n := creates
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"createSessionResponse":{"session":{"name":"collections/c/engines/e/sessions/` + itoa(n) + `"}}}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		body := string(raw)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+
+		if strings.Contains(body, "sessions/1") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":409,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"streamAssistResponse":{"answer":{"state":"SUCCEEDED","replies":[{"groundedContent":{"content":{"text":"ok"}}}]}}}`))
+	}))
+	defer srv.Close()
+
+	rec := &sessionRecorder{}
+	c := sessionTestClient(t, srv, rec, nil)
+	c.enterpriseSession = "collections/c/engines/e/sessions/1"
+	creates = 1
+
+	if err := c.generateViaDiscoveryDirectStream("hello", nil, "", ConversationInfo{}, "gemini-4-neon", nil, func(string) error { return nil }); err != nil {
+		t.Fatalf("HTTP FAILED_PRECONDITION on a session must not fail the turn: %v", err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("expected the rejected request plus one retry, got %d", len(bodies))
+	}
+	if strings.Contains(bodies[1], `"session"`) {
+		t.Errorf("the retry must go out without the poisoned session: %s", truncateBody(bodies[1]))
+	}
+	if got := c.enterpriseSessionName(); strings.Contains(got, "sessions/1") {
+		t.Errorf("poisoned session is still cached: %q", got)
+	}
+}
+
+// With no session attached there is nothing to drop: the refusal must surface
+// as an error instead of looping.
+func TestPreconditionWithoutSessionSurfacesError(t *testing.T) {
+	var mu sync.Mutex
+	bodies := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "widgetCreateSession") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		bodies++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}]`))
+	}))
+	defer srv.Close()
+
+	rec := &sessionRecorder{}
+	rec.createErr = http.StatusUnauthorized
+	c := sessionTestClient(t, srv, rec, nil)
+
+	err := c.generateViaDiscoveryDirectStream("hello", nil, "", ConversationInfo{}, "gemini-4-neon", nil, func(string) error { return nil })
+	if err == nil {
+		t.Fatal("a precondition failure without a session must surface as an error")
+	}
+	if !strings.Contains(err.Error(), "Precondition check failed.") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if bodies != 1 {
+		t.Errorf("expected exactly 1 upstream call without a session, got %d", bodies)
+	}
+}
+
+func TestPreconditionFailed(t *testing.T) {
+	cases := map[string]bool{
+		`{"error":{"code":400,"message":"Precondition check failed.","status":"FAILED_PRECONDITION"}}`: true,
+		`[{"error":{"code":400,"message":"Precondition check failed."}}]`:                              true,
+		`{"error":{"code":400,"status":"FAILED_PRECONDITION"}}`:                                        true,
+		`{"error":{"code":404,"message":"Session does not exist.","status":"NOT_FOUND"}}`:              false,
+		`{"error":{"code":400,"message":"Invalid argument","status":"INVALID_ARGUMENT"}}`:              false,
+		`{"error":{"code":500,"message":"Internal error"}}`:                                            false,
+	}
+	for body, want := range cases {
+		if got := preconditionFailed([]byte(body)); got != want {
+			t.Errorf("preconditionFailed(%.70s…) = %v, want %v", body, got, want)
+		}
+	}
+}
