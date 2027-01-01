@@ -1009,6 +1009,25 @@ func (c *Client) generateViaDiscoveryDirectStream(prompt string, fileIDs []strin
 				attempt-- // not a transport retry
 				continue
 			}
+			// No session to blame and the prompt is big: the tenant's budget counts
+			// the inline transcript itself, so shrink it the same way a
+			// PROMPT_TOO_LARGE refusal does — keep the instructions and the latest
+			// turns, drop the oldest ones, and remember the ceiling.
+			if sessionJSON == "" && !stream.hasText && !committed &&
+				promptShrinks < maxPromptShrinkRetries && len(prompt) > promptCeilingFloor &&
+				(strings.EqualFold(stream.failStatus, "FAILED_PRECONDITION") || preconditionFailed([]byte(msg))) {
+				promptShrinks++
+				limit := len(prompt) * 3 / 4
+				if fitted, trimmed := fitPromptForUpstream(prompt, limit); trimmed {
+					c.Logf("Direct Discovery Engine streamAssist refused a %d-char prompt with FAILED_PRECONDITION — retrying with the oldest turns omitted (%d chars)",
+						len(prompt), limit)
+					c.rememberPromptCeiling(limit)
+					prompt = fitted
+					body = buildBody()
+					attempt-- // a shrink is not a transport retry
+					continue
+				}
+			}
 			c.Logf("Direct Discovery Engine streamAssist failed: %s | upstream: %s", msg, summarizeBody([]byte(rawSniff.String())))
 			return &UpstreamError{Status: http.StatusBadGateway, Kind: "http", Msg: msg}
 		}
