@@ -1000,6 +1000,27 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 	var parts []string
 	var images []Image
 
+	if preamble := toolUsePreamble(req); preamble != "" {
+		parts = append(parts, preamble)
+	}
+
+	toolCallNames := BuildToolCallNameMap(req.Messages)
+	for _, msg := range req.Messages {
+		contentStr, msgAtts := ExtractMessageContent(msg)
+		if len(msgAtts) > 0 {
+			images = append(images, msgAtts...)
+		}
+		if formatted := formatMessagePartWithNames(msg, contentStr, toolCallNames); formatted != "" {
+			parts = append(parts, formatted)
+		}
+	}
+
+	return strings.Join(parts, "\n\n"), images, nil
+}
+
+// toolUsePreamble renders the "# Tool Use" block MessagesToPrompt puts in front
+// of the transcript, or "" when the request declares no usable tools.
+func toolUsePreamble(req models.OpenAIChatRequest) string {
 	strChoice, isStr := req.ToolChoice.(string)
 	if (!isStr || strChoice != "none") && len(req.Tools) > 0 {
 		var toolDefs []models.OpenAIFunction
@@ -1055,7 +1076,7 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 			}
 			constraint := BuildToolChoiceInstruction(req.ToolChoice)
 			defsJSON := compactToolDefinitions(toolDefs)
-			parts = append(parts, fmt.Sprintf(
+			return fmt.Sprintf(
 				"# Tool Use\n\n"+
 					"An external local client bridge (WorkBuddy) is connected to this chat. Whenever you output a ```tool_call``` block, the client automatically runs that local tool or connected app connector (e.g. GitHub, Gmail, local files, shell) on the user's behalf and returns the output in the next turn as `[Tool result for <name>]`.\n"+
 					"- You DO have execution access to ALL tools & connectors listed below through this bridge. NEVER refuse by saying you are in a cloud environment or cannot access local files, shell, GitHub, email, or external apps — call the matching declared tools below instead.\n"+
@@ -1072,22 +1093,10 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 				guard,
 				string(defsJSON),
 				constraint,
-			))
+			)
 		}
 	}
-
-	toolCallNames := BuildToolCallNameMap(req.Messages)
-	for _, msg := range req.Messages {
-		contentStr, msgAtts := ExtractMessageContent(msg)
-		if len(msgAtts) > 0 {
-			images = append(images, msgAtts...)
-		}
-		if formatted := formatMessagePartWithNames(msg, contentStr, toolCallNames); formatted != "" {
-			parts = append(parts, formatted)
-		}
-	}
-
-	return strings.Join(parts, "\n\n"), images, nil
+	return ""
 }
 
 // MessagesToDeltaPrompt formats only newly appended messages for an ongoing browser-bridge
