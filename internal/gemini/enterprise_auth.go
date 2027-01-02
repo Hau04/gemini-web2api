@@ -443,6 +443,29 @@ func (c *Client) RecordEnterpriseSessionDelta(session string, fingerprints []str
 	c.enterpriseAuthMu.Unlock()
 }
 
+// EnterpriseSessionFingerprints returns a copy of the message fingerprints and
+// tool names committed for session after its last successful turn, or nil when
+// nothing is recorded.
+func (c *Client) EnterpriseSessionFingerprints(session string) ([]string, map[string]bool) {
+	s := strings.TrimSpace(session)
+	if s == "" || strings.HasSuffix(s, "/-") {
+		return nil, nil
+	}
+	c.enterpriseAuthMu.Lock()
+	defer c.enterpriseAuthMu.Unlock()
+	state, ok := c.enterpriseSessionDeltas[shortSessionName(s)]
+	if !ok || len(state.fingerprints) == 0 {
+		return nil, nil
+	}
+	fps := make([]string, len(state.fingerprints))
+	copy(fps, state.fingerprints)
+	tools := make(map[string]bool, len(state.toolNames))
+	for k, v := range state.toolNames {
+		tools[k] = v
+	}
+	return fps, tools
+}
+
 // MatchEnterpriseSessionDelta checks whether session already holds a leading
 // prefix of fingerprints (including purely additive mid-chat tool unlocks).
 func (c *Client) MatchEnterpriseSessionDelta(session string, fingerprints []string, currentTools map[string]bool) (matchedPrefix int, addedTools []string) {

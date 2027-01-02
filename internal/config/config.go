@@ -118,6 +118,19 @@ type Config struct {
 	// readable if the tenant's file reader exposes it; the prompt always is. Set
 	// false to keep prompts small and trust the upload path entirely.
 	EnterpriseMirrorTextInline bool `json:"enterprise_mirror_text_inline"`
+	// EnterpriseReuseOnRewrite keeps a conversation on its existing
+	// Gemini Enterprise session when the client rewrites or compacts earlier
+	// messages but the last message the session already holds is still in the
+	// transcript: only the messages after it are sent. Without it every
+	// rewrite opens a fresh session and re-sends the whole transcript, which
+	// for a ~1M-char agent chat takes several minutes.
+	EnterpriseReuseOnRewrite bool `json:"enterprise_reuse_session_on_rewrite"`
+	// EnterpriseFreshSessionMaxChars bounds the prompt used to open a fresh
+	// Gemini Enterprise session for an existing conversation. Longer
+	// transcripts keep the tool preamble, system messages, the first user
+	// message, a one-line-per-step digest of the omitted middle and the most
+	// recent whole messages. 0 sends the full transcript.
+	EnterpriseFreshSessionMaxChars int `json:"enterprise_fresh_session_max_chars"`
 }
 
 func Default() Config {
@@ -171,6 +184,8 @@ func Default() Config {
 		EnterpriseAutoAttachMinBytes:   0,
 		EnterpriseAttachLargePrompt:    true,
 		EnterpriseMirrorTextInline:     true,
+		EnterpriseReuseOnRewrite:       true,
+		EnterpriseFreshSessionMaxChars: 200000,
 	}
 }
 
@@ -239,6 +254,8 @@ func Load(path string) (Config, error) {
 		EnterpriseAttachLargePrompt    *bool             `json:"enterprise_attach_large_prompt"`
 		EnterpriseMirrorTextInline     *bool             `json:"enterprise_mirror_text_inline"`
 		EnterpriseMaxPromptChars       *int              `json:"enterprise_max_prompt_chars"`
+		EnterpriseReuseOnRewrite       *bool             `json:"enterprise_reuse_session_on_rewrite"`
+		EnterpriseFreshSessionMaxChars *int              `json:"enterprise_fresh_session_max_chars"`
 		DiscoveryEngineToolsSpec       *string           `json:"discovery_engine_tools_spec"`
 	}
 
@@ -398,6 +415,12 @@ func Load(path string) (Config, error) {
 	}
 	if aux.EnterpriseAttachLargePrompt != nil {
 		cfg.EnterpriseAttachLargePrompt = *aux.EnterpriseAttachLargePrompt
+	}
+	if aux.EnterpriseReuseOnRewrite != nil {
+		cfg.EnterpriseReuseOnRewrite = *aux.EnterpriseReuseOnRewrite
+	}
+	if aux.EnterpriseFreshSessionMaxChars != nil {
+		cfg.EnterpriseFreshSessionMaxChars = *aux.EnterpriseFreshSessionMaxChars
 	}
 
 	return cfg, nil

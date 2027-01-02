@@ -23,6 +23,8 @@
   "enterprise_auto_attach_local_files": true,
   "enterprise_auto_attach_min_bytes": 0,
   "enterprise_attach_large_prompt": true,
+  "enterprise_reuse_session_on_rewrite": true,
+  "enterprise_fresh_session_max_chars": 200000,
   "api_keys": [
     "sk-gemini"
   ],
